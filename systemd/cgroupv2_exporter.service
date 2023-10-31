@@ -1,0 +1,12 @@
+[Unit]
+Description=Exporter for CGroup Pressure Metrics
+Requires=network.target
+After=multi-user.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/default/cgroupv2_exporter
+ExecStart=/usr/bin/cgroupv2_exporter ${OPTARGS}
+
+[Install]
+WantedBy=multi-user.target

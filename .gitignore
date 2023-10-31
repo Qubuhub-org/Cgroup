@@ -1,0 +1,4 @@
+*.rpm
+*.srpm
+cgroupv2_exporter
+.idea/

@@ -1,0 +1,5 @@
+[Socket]
+ListenStream=0.0.0.0:9306
+
+[Install]
+WantedBy=sockets.target
