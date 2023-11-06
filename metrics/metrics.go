@@ -16,8 +16,10 @@
 package metrics
 
 import (
-	parse2 "cgroupv2_exporter/parse"
+	"cgroupv2_exporter/parse"
 	"github.com/prometheus/client_golang/prometheus"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -43,6 +45,7 @@ type Metrics struct {
 	memorySwapCurrent             *prometheus.GaugeVec
 	cpuShares                     *prometheus.GaugeVec
 	processesRunning              *prometheus.GaugeVec
+	jobId                         *prometheus.GaugeVec
 }
 
 func NewMetrics(reg prometheus.Registerer) *Metrics {
@@ -52,133 +55,133 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 				Name: "cpu_pressure_average_10s",
 				Help: "Average CPU pressure over 10s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		cpuPressureAverage60s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "cpu_pressure_average_60s",
 				Help: "Average CPU pressure over 60s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		cpuPressureAverage300s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "cpu_pressure_average_300s",
 				Help: "Average CPU pressure over 300s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		memoryPressureSomeAverage10s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "memory_pressure_some_average_10s",
 				Help: "Average memory pressure over 10s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		memoryPressureSomeAverage60s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "memory_pressure_some_average_60s",
 				Help: "Average memory pressure over 60s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		memoryPressureSomeAverage300s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "memory_pressure_some_average_300s",
 				Help: "Average memory pressure over 300s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		memoryPressureFullAverage10s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "memory_pressure_full_average_10s",
 				Help: "Average memory pressure over 10s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		memoryPressureFullAverage60s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "memory_pressure_full_average_60s",
 				Help: "Average memory pressure over 60s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		memoryPressureFullAverage300s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "memory_pressure_full_average_300s",
 				Help: "Average memory pressure over 300s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		ioPressureSomeAverage10s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "io_pressure_some_average_10s",
 				Help: "Average IO pressure over 10s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		ioPressureSomeAverage60s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "io_pressure_some_average_60s",
 				Help: "Average IO pressure over 60s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		ioPressureSomeAverage300s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "io_pressure_some_average_300s",
 				Help: "Average IO pressure over 300s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		ioPressureFullAverage10s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "io_pressure_full_average_10s",
 				Help: "Average IO pressure over 10s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		ioPressureFullAverage60s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "io_pressure_full_average_60s",
 				Help: "Average IO pressure over 60s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		ioPressureFullAverage300s: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "io_pressure_full_average_300s",
 				Help: "Average IO pressure over 300s",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		memoryCurrent: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "memory_current",
 				Help: "Current memory usage in cgroup",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		memorySwapCurrent: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "memory_swap_current",
 				Help: "Current swap usage in cgroup",
 			},
-			[]string{"cgroup"},
-		),
-		cpuShares: prometheus.NewGaugeVec(
-			prometheus.GaugeOpts{
-				Name: "cpu_shares",
-				Help: "CPU shares allocated to cgroup (100000 = 1 CPU)",
-			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
 		),
 		processesRunning: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "processes_running",
 				Help: "Number of processes running in cgroup",
 			},
-			[]string{"cgroup"},
+			[]string{"cpu"},
+		),
+		jobId: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "job_id",
+				Help: "Job ID associated with cgroup",
+			},
+			[]string{"cpu"},
 		),
 	}
 
@@ -199,16 +202,44 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	reg.MustRegister(m.ioPressureFullAverage300s)
 	reg.MustRegister(m.memoryCurrent)
 	reg.MustRegister(m.memorySwapCurrent)
-	reg.MustRegister(m.cpuShares)
 	reg.MustRegister(m.processesRunning)
+	reg.MustRegister(m.jobId)
 
 	return m
 }
 
 // Parse a given cgroup with a provided label. The path is expected to be absolute.
-func (m *Metrics) Parse(wg *sync.WaitGroup, basePath string, label string) {
+func (m *Metrics) Parse(wg *sync.WaitGroup, errCh chan<- error, basePath string, slurm bool) {
 	defer wg.Done()
 
+	var cpus []string
+	var err error
+	var parseWg sync.WaitGroup
+
+	if slurm {
+		cpus, err = parse.CpuSet(basePath + "/cpuset.cpus")
+		if err != nil {
+			errCh <- err
+			return
+		}
+
+		// Get the job ID from basePath (ends with job_<id>)
+		pathSplits := strings.Split(basePath, "_")
+		jobId, err := strconv.Atoi(pathSplits[len(pathSplits)-1])
+		if err != nil {
+			errCh <- err
+			return
+		}
+
+		for _, cpu := range cpus {
+			m.jobId.With(prometheus.Labels{"cpu": cpu}).Set(float64(jobId))
+		}
+
+	} else {
+		cpus = append(cpus, "-1")
+	}
+
+	// I'm _mostly_ certain I will have no idea what I'm doing here in a few months
 	pressureFiles := map[string][]*prometheus.GaugeVec{
 		"/cpu.pressure": {
 			m.cpuPressureAverage10s, m.cpuPressureAverage60s, m.cpuPressureAverage300s,
@@ -224,20 +255,21 @@ func (m *Metrics) Parse(wg *sync.WaitGroup, basePath string, label string) {
 	}
 
 	for file, metric := range pressureFiles {
-		wg.Add(1)
-		go parse2.Pressure(wg, basePath+file, label, metric)
+		parseWg.Add(1)
+		go parse.Pressure(&parseWg, basePath+file, cpus, metric)
 
 	}
 
 	singleFiles := map[string]*prometheus.GaugeVec{
 		"/memory.current":      m.memoryCurrent,
 		"/memory.swap.current": m.memorySwapCurrent,
-		"/cpu.shares":          m.cpuShares,
 		"/pids.current":        m.processesRunning,
 	}
 
 	for file, metric := range singleFiles {
-		wg.Add(1)
-		go parse2.Single(wg, basePath+file, label, metric)
+		parseWg.Add(1)
+		go parse.Single(&parseWg, basePath+file, cpus, metric)
 	}
+
+	parseWg.Wait()
 }

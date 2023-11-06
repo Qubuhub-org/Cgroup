@@ -1,5 +1,5 @@
 Name:           cgroupv2_exporter
-Version:        0.0.2
+Version:        0.1.0
 Release:        0%{?dist}
 
 License:        LGPLv3+

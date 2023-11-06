@@ -34,21 +34,12 @@ The flags are:
 		Select the logging level for the application. Defaults to "warn",
 		available options are "debug", "info", "warn", and "error"
 
-	--metrics-path [value]
-		Select where metrics are output on the server, defaults to "/metrics"
-
 	--port, -p [value]
 		Select which port to export the web server to, defaults to "9306"
 
 	--slurm_jobs, -s
 		Scans the slurmstepd scope for running slurm jobs to capture the
 		statistics on a per-job basis
-
-	--user_slices, -u
-		Scans the user slices for user sessions and exports them to monitor
-		a user's resource utilization on a per-system basis. This exported
-		label will use the User's UID, not actual username. This is to
-		allow faster computation, while avoiding UID conflicts.
 
 The metrics that are exported via HTTP are in Prometheus's format so that
 it can scrape the systems. Each gauge that is exported has an associated
@@ -81,7 +72,7 @@ func main() {
 	app := &cli.App{
 		Name:    "cgroupv2_exporter",
 		Usage:   "Prometheus metrics for cgroup v2",
-		Version: "0.0.1",
+		Version: "0.1.0",
 		Before:  setupLogging,
 		Action:  run,
 		Flags: []cli.Flag{
@@ -90,11 +81,6 @@ func main() {
 				Aliases: []string{"l"},
 				Usage:   "Log level (debug, info, warn, error)",
 				Value:   "warn",
-			},
-			&cli.StringFlag{
-				Name:  "metrics-path",
-				Usage: "Path under which to expose metrics.",
-				Value: "/metrics",
 			},
 			&cli.IntFlag{
 				Name:    "port",
@@ -106,11 +92,6 @@ func main() {
 				Name:    "slurm_jobs",
 				Aliases: []string{"s"},
 				Usage:   "Collect slurm job information",
-			},
-			&cli.BoolFlag{
-				Name:    "user_slices",
-				Aliases: []string{"u"},
-				Usage:   "Collect user slice information",
 			},
 		},
 	}
@@ -164,11 +145,8 @@ func run(c *cli.Context) error {
 	shutdownCh := make(chan struct{})
 	server := &http.Server{}
 
-	http.Handle("/", mainHandler(c.String("metrics-path"), shutdownCh))
-	http.Handle(
-		c.String("metrics-path"),
-		metricHandler(c.Bool("user_slices"), c.Bool("slurm_jobs"), shutdownCh),
-	)
+	http.Handle("/", mainHandler(shutdownCh))
+	http.Handle("/metrics", metricHandler(c.Bool("slurm_jobs"), shutdownCh))
 
 	go func() {
 		err = server.Serve(listener)
@@ -182,19 +160,20 @@ func run(c *cli.Context) error {
 	return nil
 }
 
-// / Provides the handle for the simple HTML site found at localhost:<port>/
-func mainHandler(metricsEndpoint string, shutdownCh chan struct{}) http.Handler {
+// / Provides the handle for the simple HTML sire found at localhost:<port>/
+func mainHandler(shutdownCh chan struct{}) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slog.Info("Handling /")
 		html := []byte(`<html>
-             <head><title>cgroup Exporter</title></head>
-             <body>
-             <h1>cgroup Exporter</h1>
-             <p><a href='` + metricsEndpoint + `'>metrics</a></p>
-			 <!-- Debug, to determine if metrics is updating -->
-			 <h3>Current datetime</h3>
-			 <p>` + time.Now().Format(time.RFC3339) + `</p>
-             </body>
-             </html>`,
+			<head><title>cgroup Exporter</title></head>
+			<body>
+				<h1>cgroup Exporter</h1>
+				<p><a href=/metrics>metrics</a></p>
+				<!-- Debug, to determine if metrics is updating -->
+				<h3>Current datetime</h3>
+				<p>` + time.Now().Format(time.RFC3339) + `</p>
+			</body>
+		</html>`,
 		)
 
 		if _, err := w.Write(html); err != nil {
@@ -208,65 +187,57 @@ func mainHandler(metricsEndpoint string, shutdownCh chan struct{}) http.Handler 
 // Handles the metrics HTML exporting at localhost:<port>/<metrics-path>.
 // This needs to be called on each hit of the URL so that the information
 // that is presented is as accurate as possible
-func metricHandler(user bool, slurm bool, shutdownCh chan struct{}) http.Handler {
+func metricHandler(slurm bool, shutdownCh chan struct{}) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reg := loadSliceMetrics(user, slurm)
+		slog.Info("Handling /metrics")
+		reg := loadSliceMetrics(slurm)
 		promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}).ServeHTTP(w, r)
 
 		shutdownCh <- struct{}{}
 	})
 }
 
-func loadSliceMetrics(user bool, slurm bool) *prometheus.Registry {
+func loadSliceMetrics(slurm bool) *prometheus.Registry {
 	var wg sync.WaitGroup
+	errCh := make(chan error)
 
 	reg := prometheus.NewRegistry()
 	m := metrics.NewMetrics(reg)
 
-	slices := [][]string{
-		{"/sys/fs/cgroup/system.slice", "system.slice"},
-	}
-	subSlices := [][]string{}
-
-	if user {
-		slices = append(slices, []string{"/sys/fs/cgroup/user.slice", "user.slice"})
-		subSlices = append(subSlices, []string{"/sys/fs/cgroup/user.slice", "user-"})
-	}
+	slog.Info("Loading base metrics")
+	wg.Add(1)
+	go m.Parse(&wg, errCh, "/sys/fs/cgroup", false)
 
 	if slurm {
-		slices = append(slices, []string{"/sys/fs/cgroup/system.slice/slurmstepd.scope", "slurmstepd.scope"})
-		subSlices = append(subSlices, []string{"/sys/fs/cgroup/system.slice/slurmstepd.scope", "job_"})
-	}
-
-	for _, data := range slices {
-		slice, label := data[0], data[1]
-
-		wg.Add(1)
-		go m.Parse(&wg, slice, label)
-	}
-
-	for _, data := range subSlices {
-		basePath, search := data[0], data[1]
-		grabSubSlices(&wg, basePath, search, m)
+		slog.Info("Loading slurm metrics")
+		grabSlurmJobs(&wg, errCh, m)
 	}
 
 	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		slog.Error("Errors found in slice channel", "errors", len(errCh))
+		slog.Error(err.Error())
+	}
+
 	return reg
 }
 
 // Scans a provided directory for subdirectories matching the search pattern
 // This allows us to find the job and user scopes
-func grabSubSlices(wg *sync.WaitGroup, basePath string, search string, m *metrics.Metrics) {
+func grabSlurmJobs(wg *sync.WaitGroup, errCh chan<- error, m *metrics.Metrics) {
+	basePath := "/sys/fs/cgroup/system.slice/slurmstepd.scope"
 	files, err := os.ReadDir(basePath)
 	if err != nil {
-		slog.Error(err.Error())
+		errCh <- err
 		return
 	}
 
 	for _, file := range files {
-		if file.IsDir() && strings.Contains(file.Name(), search) {
+		if file.IsDir() && strings.Contains(file.Name(), "job_") {
 			wg.Add(1)
-			go m.Parse(wg, basePath+"/"+file.Name(), file.Name())
+			go m.Parse(wg, errCh, basePath+"/"+file.Name(), true)
 		}
 	}
 }

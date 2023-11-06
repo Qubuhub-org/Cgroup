@@ -16,15 +16,71 @@
 package parse
 
 import (
+	"bufio"
+	"fmt"
 	"github.com/prometheus/client_golang/prometheus"
 	"log/slog"
 	"os"
+	"strconv"
+	"strings"
 )
 
 func setGaugeVec(metric *prometheus.GaugeVec, label string, value float64) {
 	if metric != nil {
-		metric.With(prometheus.Labels{"cgroup": label}).Set(value)
+		metric.With(prometheus.Labels{"cpu": label}).Set(value)
+		slog.Debug("Setting value", "metric", metric, "value", value, "label", label)
 	}
+}
+
+func CpuSet(path string) ([]string, error) {
+	file, err := openFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer closeFile(file)
+
+	scanner := bufio.NewScanner(file)
+	scanner.Scan()
+	if err := scanner.Err(); err != nil {
+		slog.Error(err.Error())
+		return nil, err
+	}
+
+	line := scanner.Text()
+	fields := strings.Fields(line)
+
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("no fields found in %s", path)
+	}
+
+	var cpus []string
+	ranges := strings.Split(fields[0], ",")
+	for _, r := range ranges {
+		if strings.Contains(r, "-") {
+			bounds := strings.Split(r, "-")
+			if len(bounds) != 2 {
+				return nil, fmt.Errorf("invalid range: %s", r)
+			}
+			start, err := strconv.Atoi(bounds[0])
+			if err != nil {
+				return nil, fmt.Errorf("invalid range start: %s", bounds[0])
+			}
+			end, err := strconv.Atoi(bounds[1])
+			if err != nil {
+				return nil, fmt.Errorf("invalid range end: %s", bounds[1])
+			}
+			for i := start; i <= end; i++ {
+				cpus = append(cpus, strconv.Itoa(i))
+			}
+		} else {
+			if _, err := strconv.Atoi(r); err != nil {
+				return nil, fmt.Errorf("invalid number: %s", r)
+			}
+			cpus = append(cpus, r)
+		}
+	}
+
+	return cpus, nil
 }
 
 func openFile(path string) (*os.File, error) {

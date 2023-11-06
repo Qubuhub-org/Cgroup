@@ -27,8 +27,9 @@ import (
 
 // Single parses the first field of a given file and returns its result as a float64
 // If the first field is "max", then it will return -1
-func Single(wg *sync.WaitGroup, path string, label string, metric *prometheus.GaugeVec) {
+func Single(wg *sync.WaitGroup, path string, labels []string, metric *prometheus.GaugeVec) {
 	defer wg.Done()
+	slog.Info("Parsing Single", "path", path)
 
 	file, err := openFile(path)
 	if err != nil {
@@ -48,7 +49,7 @@ func Single(wg *sync.WaitGroup, path string, label string, metric *prometheus.Ga
 	fields := strings.Fields(line)
 
 	if len(fields) == 0 {
-		slog.Warn("no fields found in %s", path)
+		slog.Warn("no fields found", "path", path)
 	}
 
 	var value int
@@ -61,5 +62,9 @@ func Single(wg *sync.WaitGroup, path string, label string, metric *prometheus.Ga
 		}
 	}
 
-	setGaugeVec(metric, label, float64(value))
+	for _, label := range labels {
+		setGaugeVec(metric, label, float64(value))
+	}
+
+	slog.Info("Finished parsing", "path", path)
 }

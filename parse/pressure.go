@@ -37,8 +37,9 @@ type averages struct {
 
 // Pressure capturing from a given metric file
 // Takes an absolute path to the pressure file, the current scope as a label, and the array of associated Gauges
-func Pressure(wg *sync.WaitGroup, path string, label string, metric []*prometheus.GaugeVec) {
+func Pressure(wg *sync.WaitGroup, path string, cpus []string, metric []*prometheus.GaugeVec) {
 	defer wg.Done()
+	slog.Info("Parsing Pressure", "path", path)
 
 	pressure, err := readPressureFile(path)
 	if err != nil {
@@ -46,14 +47,18 @@ func Pressure(wg *sync.WaitGroup, path string, label string, metric []*prometheu
 		return
 	}
 
-	setGaugeVec(metric[0], label, pressure.someAverages.average10s)
-	setGaugeVec(metric[1], label, pressure.someAverages.average60s)
-	setGaugeVec(metric[2], label, pressure.someAverages.average300s)
-	if len(metric) == 6 {
-		setGaugeVec(metric[3], label, pressure.fullAverages.average10s)
-		setGaugeVec(metric[4], label, pressure.fullAverages.average60s)
-		setGaugeVec(metric[5], label, pressure.fullAverages.average300s)
+	for _, cpu := range cpus {
+		setGaugeVec(metric[0], cpu, pressure.someAverages.average10s)
+		setGaugeVec(metric[1], cpu, pressure.someAverages.average60s)
+		setGaugeVec(metric[2], cpu, pressure.someAverages.average300s)
+		if len(metric) == 6 {
+			setGaugeVec(metric[3], cpu, pressure.fullAverages.average10s)
+			setGaugeVec(metric[4], cpu, pressure.fullAverages.average60s)
+			setGaugeVec(metric[5], cpu, pressure.fullAverages.average300s)
+		}
 	}
+
+	slog.Info("Finished parsing Pressure", "path", path)
 }
 
 func readPressureFile(path string) (*pressure, error) {
