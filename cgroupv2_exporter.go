@@ -34,9 +34,6 @@ The flags are:
 		Select the logging level for the application. Defaults to "warn",
 		available options are "debug", "info", "warn", and "error"
 
-	--metrics-path [value]
-		Select where metrics are output on the server, defaults to "/metrics"
-
 	--port, -p [value]
 		Select which port to export the web server to, defaults to "9306"
 
@@ -90,11 +87,6 @@ func main() {
 				Aliases: []string{"l"},
 				Usage:   "Log level (debug, info, warn, error)",
 				Value:   "warn",
-			},
-			&cli.StringFlag{
-				Name:  "metrics-path",
-				Usage: "Path under which to expose metrics.",
-				Value: "/metrics",
 			},
 			&cli.IntFlag{
 				Name:    "port",
@@ -151,7 +143,8 @@ func run(c *cli.Context) error {
 
 	var listener net.Listener
 	if len(listeners) == 0 {
-		listener, err = net.Listen("tcp", ":"+strconv.Itoa(c.Int("port")))
+		port := strconv.Itoa(c.Int("port"))
+		listener, err = net.Listen("tcp", ":"+port)
 		if err != nil {
 			return err
 		}
@@ -164,9 +157,9 @@ func run(c *cli.Context) error {
 	shutdownCh := make(chan struct{})
 	server := &http.Server{}
 
-	http.Handle("/", mainHandler(c.String("metrics-path"), shutdownCh))
+	http.Handle("/", mainHandler(shutdownCh))
 	http.Handle(
-		c.String("metrics-path"),
+		"/metrics",
 		metricHandler(c.Bool("user_slices"), c.Bool("slurm_jobs"), shutdownCh),
 	)
 
@@ -183,17 +176,17 @@ func run(c *cli.Context) error {
 }
 
 // / Provides the handle for the simple HTML site found at localhost:<port>/
-func mainHandler(metricsEndpoint string, shutdownCh chan struct{}) http.Handler {
+func mainHandler(shutdownCh chan struct{}) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		html := []byte(`<html>
              <head><title>cgroup Exporter</title></head>
-             <body>
-             <h1>cgroup Exporter</h1>
-             <p><a href='` + metricsEndpoint + `'>metrics</a></p>
-			 <!-- Debug, to determine if metrics is updating -->
-			 <h3>Current datetime</h3>
-			 <p>` + time.Now().Format(time.RFC3339) + `</p>
-             </body>
+				 <body>
+					 <h1>cgroup Exporter</h1>
+					 <p><a href='/metrics'>metrics</a></p>
+					 <!-- Debug, to determine if metrics is updating -->
+					 <h3>Current datetime</h3>
+					 <p>` + time.Now().Format(time.RFC3339) + `</p>
+				 </body>
              </html>`,
 		)
 
