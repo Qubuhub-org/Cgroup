@@ -1,5 +1,5 @@
 Name:           cgroupv2_exporter
-Version:        0.0.2
+Version:        0.0.3
 Release:        0%{?dist}
 
 License:        LGPLv3+
@@ -47,6 +47,9 @@ echo "OPTARGS=" > %{buildroot}%{_sysconfdir}/default/%{name}
 %config(noreplace) %{_sysconfdir}/default/%{name}
 
 %changelog
+* Tue Nov 7 2023 Mark Jones <maj@jlab.org>
+- Removed metrics path as an argument
+
 * Tue Oct 31 2023 Mark Jones <maj@jlab.org>
 - ~*Spooky Day*~
 - The server will now shut down after it serves a request

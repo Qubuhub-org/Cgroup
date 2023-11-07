@@ -78,7 +78,7 @@ func main() {
 	app := &cli.App{
 		Name:    "cgroupv2_exporter",
 		Usage:   "Prometheus metrics for cgroup v2",
-		Version: "0.0.1",
+		Version: "0.0.3",
 		Before:  setupLogging,
 		Action:  run,
 		Flags: []cli.Flag{
