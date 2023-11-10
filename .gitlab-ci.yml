@@ -4,9 +4,10 @@ stages:
 .build_template: &build_definition
   stage: build
   script:
-    - cp -r $CI_PROJECT_DIR/* /shared/
+    - rmdir /shared/
+    - ln -s $CI_PROJECT_DIR/ /shared
+    - cd /shared
     - /opt/build.sh
-    - cp -r /shared/* $CI_PROJECT_DIR/
   artifacts:
     paths:
       - $CI_PROJECT_DIR/*.rpm
