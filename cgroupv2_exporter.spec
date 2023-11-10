@@ -1,5 +1,5 @@
 Name:           cgroupv2_exporter
-Version:        0.0.3
+Version:        0.0.4
 Release:        0%{?dist}
 
 License:        LGPLv3+
@@ -47,6 +47,9 @@ echo "OPTARGS=" > %{buildroot}%{_sysconfdir}/default/%{name}
 %config(noreplace) %{_sysconfdir}/default/%{name}
 
 %changelog
+* Wed Nov 8 2023 Mark Jones <maj@jlab.org>
+- Added support for load average metrics
+
 * Tue Nov 7 2023 Mark Jones <maj@jlab.org>
 - Removed metrics path as an argument
 

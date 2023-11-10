@@ -78,7 +78,7 @@ func main() {
 	app := &cli.App{
 		Name:    "cgroupv2_exporter",
 		Usage:   "Prometheus metrics for cgroup v2",
-		Version: "0.0.3",
+		Version: "0.0.4",
 		Before:  setupLogging,
 		Action:  run,
 		Flags: []cli.Flag{
@@ -160,7 +160,7 @@ func run(c *cli.Context) error {
 	http.Handle("/", mainHandler(shutdownCh))
 	http.Handle(
 		"/metrics",
-		metricHandler(c.Bool("user_slices"), c.Bool("slurm_jobs"), shutdownCh),
+		metricHandler(c.Bool("user_slices"), c.Bool("slurm_jobs"), shutdownCh, "/sys/fs/cgroup"),
 	)
 
 	go func() {
@@ -201,34 +201,33 @@ func mainHandler(shutdownCh chan struct{}) http.Handler {
 // Handles the metrics HTML exporting at localhost:<port>/<metrics-path>.
 // This needs to be called on each hit of the URL so that the information
 // that is presented is as accurate as possible
-func metricHandler(user bool, slurm bool, shutdownCh chan struct{}) http.Handler {
+func metricHandler(user bool, slurm bool, shutdownCh chan struct{}, cGroupPath string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reg := loadSliceMetrics(user, slurm)
+		reg := loadSliceMetrics(user, slurm, cGroupPath)
 		promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}).ServeHTTP(w, r)
 
 		shutdownCh <- struct{}{}
 	})
 }
 
-func loadSliceMetrics(user bool, slurm bool) *prometheus.Registry {
+func loadSliceMetrics(user bool, slurm bool, cGroupPath string) *prometheus.Registry {
 	var wg sync.WaitGroup
 
 	reg := prometheus.NewRegistry()
 	m := metrics.NewMetrics(reg)
 
 	slices := [][]string{
-		{"/sys/fs/cgroup/system.slice", "system.slice"},
+		{cGroupPath, "system"},
 	}
 	subSlices := [][]string{}
 
 	if user {
-		slices = append(slices, []string{"/sys/fs/cgroup/user.slice", "user.slice"})
-		subSlices = append(subSlices, []string{"/sys/fs/cgroup/user.slice", "user-"})
+		slices = append(slices, []string{cGroupPath + "/user.slice", "user.slice"})
+		subSlices = append(subSlices, []string{cGroupPath + "/user.slice", "user-"})
 	}
 
 	if slurm {
-		slices = append(slices, []string{"/sys/fs/cgroup/system.slice/slurmstepd.scope", "slurmstepd.scope"})
-		subSlices = append(subSlices, []string{"/sys/fs/cgroup/system.slice/slurmstepd.scope", "job_"})
+		subSlices = append(subSlices, []string{cGroupPath + "/system.slice/slurmstepd.scope", "job_"})
 	}
 
 	for _, data := range slices {

@@ -1,0 +1,7 @@
+253:1 rbytes=0 wbytes=4096 rios=0 wios=1 dbytes=0 dios=0
+253:10 rbytes=45056 wbytes=634368 rios=1 wios=252 dbytes=0 dios=0
+253:2 rbytes=0 wbytes=11149312 rios=0 wios=110 dbytes=0 dios=0
+253:7 rbytes=16384 wbytes=98304 rios=4 wios=24 dbytes=0 dios=0
+253:11 rbytes=389120 wbytes=3442688 rios=66 wios=249 dbytes=0 dios=0
+8:16 rbytes=40833536 wbytes=5208064 rios=1968 wios=609 dbytes=0 dios=0
+253:0 rbytes=36413440 wbytes=31783424 rios=1860 wios=46 dbytes=0 dios=0
