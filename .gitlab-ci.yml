@@ -1,0 +1,23 @@
+stages:
+  - build
+
+.build_template: &build_definition
+  stage: build
+  script:
+    - mkdir /shared
+    - cp -r $CI_PROJECT_DIR/* /shared/
+    - /opt/build.sh
+    - cp -r /shared/* $CI_PROJECT_DIR/
+  artifacts:
+    paths:
+      - $CI_PROJECT_DIR/*.rpm
+    expire_in: 2 months
+
+
+el8_build:
+  <<: *build_definition
+  image: registry-gitlab.jlab.org/scicomp/containers/rpm_builder:el8
+
+el9_build:
+  <<: *build_definition
+  image: registry-gitlab.jlab.org/scicomp/containers/rpm_builder:el9
