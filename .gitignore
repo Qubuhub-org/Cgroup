@@ -2,3 +2,4 @@
 *.srpm
 cgroupv2_exporter
 .idea/
+inventory.yml

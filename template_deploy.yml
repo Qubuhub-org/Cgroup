@@ -1,0 +1,37 @@
+- hosts: all
+  tasks:
+    - name: Copy RPM to server
+      copy:
+        src: cgroupv2_exporter-<version>-<dist>.<os>.<arch>.rpm
+        dest: /tmp/cgroupv2_exporter.rpm
+
+    - name: Remove the package if it exists
+      yum:
+        name: cgroupv2_exporter
+        state: absent
+
+    - name: Install package
+      yum:
+        name: /tmp/cgroupv2_exporter.rpm
+        state: present
+        # These RPMs are not signed
+        disable_gpg_check: true
+
+    - name: Create the configuration file
+      copy:
+        content: |
+            OPTARGS=
+            # If you want to enable slurm metrics, uncomment the following line
+            #OPTARGS="-s"
+            # If you want to enable user metrics, uncomment the following line
+            #OPTARGS="-u"
+        dest: /etc/default/cgroupv2_exporter
+        owner: root
+        group: root
+        mode: 0644
+
+    - name: Start and enable the socket
+      systemd_service:
+        name: cgroupv2_exporter.socket
+        state: started
+        enabled: yes
