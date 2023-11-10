@@ -16,8 +16,9 @@
 package metrics
 
 import (
-	parse2 "cgroupv2_exporter/parse"
+	"cgroupv2_exporter/parse"
 	"github.com/prometheus/client_golang/prometheus"
+	"strings"
 	"sync"
 )
 
@@ -43,6 +44,10 @@ type Metrics struct {
 	memorySwapCurrent             *prometheus.GaugeVec
 	cpuShares                     *prometheus.GaugeVec
 	processesRunning              *prometheus.GaugeVec
+	loadUser                      *prometheus.GaugeVec
+	loadSystem                    *prometheus.GaugeVec
+	loadIdle                      *prometheus.GaugeVec
+	loadIOWait                    *prometheus.GaugeVec
 }
 
 func NewMetrics(reg prometheus.Registerer) *Metrics {
@@ -180,6 +185,34 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			},
 			[]string{"cgroup"},
 		),
+		loadUser: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "load_user",
+				Help: "Load average for user processes",
+			},
+			[]string{"cgroup"},
+		),
+		loadSystem: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "load_system",
+				Help: "Load average for system processes",
+			},
+			[]string{"cgroup"},
+		),
+		loadIdle: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "load_idle",
+				Help: "Load average for idle processes",
+			},
+			[]string{"cgroup"},
+		),
+		loadIOWait: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "load_io_wait",
+				Help: "Load average for IO wait processes",
+			},
+			[]string{"cgroup"},
+		),
 	}
 
 	reg.MustRegister(m.cpuPressureAverage10s)
@@ -201,6 +234,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	reg.MustRegister(m.memorySwapCurrent)
 	reg.MustRegister(m.cpuShares)
 	reg.MustRegister(m.processesRunning)
+	reg.MustRegister(m.loadUser)
+	reg.MustRegister(m.loadSystem)
+	reg.MustRegister(m.loadIdle)
+	reg.MustRegister(m.loadIOWait)
 
 	return m
 }
@@ -208,6 +245,19 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 // Parse a given cgroup with a provided label. The path is expected to be absolute.
 func (m *Metrics) Parse(wg *sync.WaitGroup, basePath string, label string) {
 	defer wg.Done()
+
+	// Scrape load metrics for system or slurm slices
+	if label == "system" || strings.Contains(label, "job_") {
+		loads := []*prometheus.GaugeVec{
+			m.loadUser,
+			m.loadSystem,
+			m.loadIdle,
+			m.loadIOWait,
+		}
+
+		wg.Add(1)
+		go parse.Load(wg, basePath+"/cpuset.cpus", loads, label)
+	}
 
 	pressureFiles := map[string][]*prometheus.GaugeVec{
 		"/cpu.pressure": {
@@ -225,7 +275,7 @@ func (m *Metrics) Parse(wg *sync.WaitGroup, basePath string, label string) {
 
 	for file, metric := range pressureFiles {
 		wg.Add(1)
-		go parse2.Pressure(wg, basePath+file, label, metric)
+		go parse.Pressure(wg, basePath+file, label, metric)
 
 	}
 
@@ -238,6 +288,7 @@ func (m *Metrics) Parse(wg *sync.WaitGroup, basePath string, label string) {
 
 	for file, metric := range singleFiles {
 		wg.Add(1)
-		go parse2.Single(wg, basePath+file, label, metric)
+		go parse.Single(wg, basePath+file, label, metric)
 	}
+
 }
