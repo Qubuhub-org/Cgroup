@@ -13,25 +13,19 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-package parse
+package cgroup
 
 import (
-	"github.com/prometheus/client_golang/prometheus"
+	"fmt"
 	"log/slog"
 	"os"
 )
-
-func setGaugeVec(metric *prometheus.GaugeVec, label string, value float64) {
-	if metric != nil {
-		metric.With(prometheus.Labels{"cgroup": label}).Set(value)
-	}
-}
 
 func openFile(path string) (*os.File, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		slog.Warn(err.Error())
-		return nil, err
+		return nil, fmt.Errorf("OpenFile: failed to open file- %w", err)
 	}
 
 	return file, nil
@@ -39,6 +33,6 @@ func openFile(path string) (*os.File, error) {
 
 func closeFile(file *os.File) {
 	if err := file.Close(); err != nil {
-		slog.Error(err.Error())
+		slog.Error("Failed to close file", "error", err.Error())
 	}
 }

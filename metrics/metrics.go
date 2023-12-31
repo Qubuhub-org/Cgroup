@@ -16,10 +16,11 @@
 package metrics
 
 import (
-	"cgroupv2_exporter/parse"
+	"cgroupv2_exporter/cgroup"
+	"fmt"
 	"github.com/prometheus/client_golang/prometheus"
-	"strings"
-	"sync"
+	"github.com/shirou/gopsutil/cpu"
+	"strconv"
 )
 
 // Metrics These are all the metrics that we attempt to capture
@@ -44,10 +45,11 @@ type Metrics struct {
 	memorySwapCurrent             *prometheus.GaugeVec
 	cpuShares                     *prometheus.GaugeVec
 	processesRunning              *prometheus.GaugeVec
-	loadUser                      *prometheus.GaugeVec
-	loadSystem                    *prometheus.GaugeVec
-	loadIdle                      *prometheus.GaugeVec
-	loadIOWait                    *prometheus.GaugeVec
+	loadUserSeconds               *prometheus.GaugeVec
+	loadSystemSeconds             *prometheus.GaugeVec
+	loadIdleSeconds               *prometheus.GaugeVec
+	loadIOWaitSeconds             *prometheus.GaugeVec
+	loadTotalSeconds              *prometheus.GaugeVec
 }
 
 func NewMetrics(reg prometheus.Registerer) *Metrics {
@@ -185,33 +187,40 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			},
 			[]string{"cgroup"},
 		),
-		loadUser: prometheus.NewGaugeVec(
+		loadUserSeconds: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Name: "load_user",
-				Help: "Load average for user processes",
+				Name: "load_user_seconds",
+				Help: "User CPU seconds used by cgroup",
 			},
-			[]string{"cgroup"},
+			[]string{"cgroup", "cpu"},
 		),
-		loadSystem: prometheus.NewGaugeVec(
+		loadSystemSeconds: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Name: "load_system",
-				Help: "Load average for system processes",
+				Name: "load_system_seconds",
+				Help: "System CPU seconds used by cgroup",
 			},
-			[]string{"cgroup"},
+			[]string{"cgroup", "cpu"},
 		),
-		loadIdle: prometheus.NewGaugeVec(
+		loadIdleSeconds: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Name: "load_idle",
-				Help: "Load average for idle processes",
+				Name: "load_idle_seconds",
+				Help: "Idle CPU seconds used by cgroup",
 			},
-			[]string{"cgroup"},
+			[]string{"cgroup", "cpu"},
 		),
-		loadIOWait: prometheus.NewGaugeVec(
+		loadIOWaitSeconds: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
-				Name: "load_io_wait",
-				Help: "Load average for IO wait processes",
+				Name: "load_iowait_seconds",
+				Help: "IO Wait CPU seconds used by cgroup",
 			},
-			[]string{"cgroup"},
+			[]string{"cgroup", "cpu"},
+		),
+		loadTotalSeconds: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "load_total_seconds",
+				Help: "Total CPU seconds used by cgroup",
+			},
+			[]string{"cgroup", "cpu"},
 		),
 	}
 
@@ -234,61 +243,73 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	reg.MustRegister(m.memorySwapCurrent)
 	reg.MustRegister(m.cpuShares)
 	reg.MustRegister(m.processesRunning)
-	reg.MustRegister(m.loadUser)
-	reg.MustRegister(m.loadSystem)
-	reg.MustRegister(m.loadIdle)
-	reg.MustRegister(m.loadIOWait)
+	reg.MustRegister(m.loadUserSeconds)
+	reg.MustRegister(m.loadSystemSeconds)
+	reg.MustRegister(m.loadIdleSeconds)
+	reg.MustRegister(m.loadIOWaitSeconds)
+	reg.MustRegister(m.loadTotalSeconds)
 
 	return m
 }
 
-// Parse a given cgroup with a provided label. The path is expected to be absolute.
-func (m *Metrics) Parse(wg *sync.WaitGroup, basePath string, label string) {
-	defer wg.Done()
+func (m *Metrics) cpuSeconds(cGroups []cgroup.CGroup, slurm bool) error {
+	cpuStats, err := cpu.Times(true)
+	if err != nil {
+		return fmt.Errorf("cpuSeconds: failed to get CPU stats- %w", err)
+	}
 
-	// Scrape load metrics for system or slurm slices
-	if label == "system" || strings.Contains(label, "job_") {
-		loads := []*prometheus.GaugeVec{
-			m.loadUser,
-			m.loadSystem,
-			m.loadIdle,
-			m.loadIOWait,
+	for i, cpuStat := range cpuStats {
+		id, err := getCPUAssociatedID(i, cGroups, !slurm)
+		if err != nil {
+			return fmt.Errorf("cpuSeconds: failed to get CPU associated ID- %w", err)
 		}
 
-		wg.Add(1)
-		go parse.Load(wg, basePath+"/cpuset.cpus", loads, label)
+		m.loadIdleSeconds.With(prometheus.Labels{"cgroup": id, "cpu": strconv.Itoa(i)}).Set(cpuStat.Idle)
+		m.loadIOWaitSeconds.With(prometheus.Labels{"cgroup": id, "cpu": strconv.Itoa(i)}).Set(cpuStat.Iowait)
+		m.loadSystemSeconds.With(prometheus.Labels{"cgroup": id, "cpu": strconv.Itoa(i)}).Set(cpuStat.System)
+		m.loadUserSeconds.With(prometheus.Labels{"cgroup": id, "cpu": strconv.Itoa(i)}).Set(cpuStat.User)
+		m.loadTotalSeconds.With(prometheus.Labels{"cgroup": id, "cpu": strconv.Itoa(i)}).Set(cpuStat.Total())
 	}
 
-	pressureFiles := map[string][]*prometheus.GaugeVec{
-		"/cpu.pressure": {
-			m.cpuPressureAverage10s, m.cpuPressureAverage60s, m.cpuPressureAverage300s,
-		},
-		"/io.pressure": {
-			m.ioPressureSomeAverage10s, m.ioPressureSomeAverage60s, m.ioPressureSomeAverage300s,
-			m.ioPressureFullAverage10s, m.ioPressureFullAverage60s, m.ioPressureFullAverage300s,
-		},
-		"/memory.pressure": {
-			m.memoryPressureSomeAverage10s, m.memoryPressureSomeAverage60s, m.memoryPressureSomeAverage300s,
-			m.memoryPressureFullAverage10s, m.memoryPressureFullAverage60s, m.memoryPressureFullAverage300s,
-		},
+	return nil
+}
+
+func (m *Metrics) SetMetricsFromCGroups(cGroups []cgroup.CGroup, slurm bool) error {
+	for _, cGroup := range cGroups {
+
+		if cGroup.CPUPressure != nil {
+			m.cpuPressureAverage10s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.CPUPressure.SomeAverages.Average10s)
+			m.cpuPressureAverage60s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.CPUPressure.SomeAverages.Average60s)
+			m.cpuPressureAverage300s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.CPUPressure.SomeAverages.Average300s)
+		}
+
+		if cGroup.MemoryPressure != nil {
+			m.memoryPressureSomeAverage10s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.MemoryPressure.SomeAverages.Average10s)
+			m.memoryPressureSomeAverage60s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.MemoryPressure.SomeAverages.Average60s)
+			m.memoryPressureSomeAverage300s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.MemoryPressure.SomeAverages.Average300s)
+			m.memoryPressureFullAverage10s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.MemoryPressure.FullAverages.Average10s)
+			m.memoryPressureFullAverage60s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.MemoryPressure.FullAverages.Average60s)
+			m.memoryPressureFullAverage300s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.MemoryPressure.FullAverages.Average300s)
+		}
+
+		if cGroup.IOPressure != nil {
+			m.ioPressureSomeAverage10s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.IOPressure.SomeAverages.Average10s)
+			m.ioPressureSomeAverage60s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.IOPressure.SomeAverages.Average60s)
+			m.ioPressureSomeAverage300s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.IOPressure.SomeAverages.Average300s)
+			m.ioPressureFullAverage10s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.IOPressure.FullAverages.Average10s)
+			m.ioPressureFullAverage60s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.IOPressure.FullAverages.Average60s)
+			m.ioPressureFullAverage300s.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(cGroup.IOPressure.FullAverages.Average300s)
+		}
+
+		m.memoryCurrent.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(float64(cGroup.Memory))
+		m.memorySwapCurrent.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(float64(cGroup.Swap))
+
+		if cGroup.CPUShares != nil {
+			m.cpuShares.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(float64(*cGroup.CPUShares))
+		}
+
+		m.processesRunning.With(prometheus.Labels{"cgroup": cGroup.Name}).Set(float64(cGroup.NumProcesses))
 	}
 
-	for file, metric := range pressureFiles {
-		wg.Add(1)
-		go parse.Pressure(wg, basePath+file, label, metric)
-
-	}
-
-	singleFiles := map[string]*prometheus.GaugeVec{
-		"/memory.current":      m.memoryCurrent,
-		"/memory.swap.current": m.memorySwapCurrent,
-		"/cpu.shares":          m.cpuShares,
-		"/pids.current":        m.processesRunning,
-	}
-
-	for file, metric := range singleFiles {
-		wg.Add(1)
-		go parse.Single(wg, basePath+file, label, metric)
-	}
-
+	return m.cpuSeconds(cGroups, slurm)
 }

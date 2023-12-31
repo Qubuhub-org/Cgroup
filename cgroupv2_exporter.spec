@@ -1,5 +1,5 @@
 Name:           cgroupv2_exporter
-Version:        0.0.4
+Version:        0.2.0
 Release:        0%{?dist}
 
 License:        LGPLv3+
@@ -47,6 +47,15 @@ echo "OPTARGS=" > %{buildroot}%{_sysconfdir}/default/%{name}
 %config(noreplace) %{_sysconfdir}/default/%{name}
 
 %changelog
+* Sat Dec 31 2023 Mark Jones <maj@jlab.org>
+- Added support to enable/disable Pressure Stall Information
+- Refactored code to serparate out Metrics and CGroup Parsing
+- Added server timeout to handle long running requests and
+  handle multiple requests at once
+- Significantly improved error handling and logging
+- Swapped cpu utilization metrics to return total time instead of
+  percentage over the last second
+
 * Wed Nov 8 2023 Mark Jones <maj@jlab.org>
 - Added support for load average metrics
 

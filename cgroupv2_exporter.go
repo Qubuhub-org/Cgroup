@@ -47,6 +47,15 @@ The flags are:
 		label will use the User's UID, not actual username. This is to
 		allow faster computation, while avoiding UID conflicts.
 
+	--enable_pressure, -e
+		Enables the collection of pressure statistics. This is disabled by
+		default because it requires kernel 5.11 or higher and is not
+		enabled by default in the kernel.
+
+	--timeout, -t [value]
+		Select the timeout for the server to shutdown. Defaults to 5 seconds.
+		Values of 0 can cause empty replies.
+
 The metrics that are exported via HTTP are in Prometheus's format so that
 it can scrape the systems. Each gauge that is exported has an associated
 label that represents where the gauge was scraped from. Those labels can
@@ -56,20 +65,17 @@ for greater analytics on our user base.
 package main
 
 import (
+	"cgroupv2_exporter/cgroup"
 	"cgroupv2_exporter/metrics"
-	"errors"
 	"fmt"
 	"github.com/coreos/go-systemd/v22/activation"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/urfave/cli/v2"
-	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -78,7 +84,7 @@ func main() {
 	app := &cli.App{
 		Name:    "cgroupv2_exporter",
 		Usage:   "Prometheus metrics for cgroup v2",
-		Version: "0.0.4",
+		Version: "0.2.0",
 		Before:  setupLogging,
 		Action:  run,
 		Flags: []cli.Flag{
@@ -104,11 +110,22 @@ func main() {
 				Aliases: []string{"u"},
 				Usage:   "Collect user slice information",
 			},
+			&cli.BoolFlag{
+				Name:    "enable_pressure",
+				Aliases: []string{"e"},
+				Usage:   "Collect pressure information",
+			},
+			&cli.IntFlag{
+				Name:    "timeout",
+				Aliases: []string{"t"},
+				Usage:   "Timeout for shutdown in seconds",
+				Value:   5,
+			},
 		},
 	}
 
 	if err := app.Run(os.Args); err != nil {
-		log.Fatal(err)
+		slog.Error("Fatal! Execution failed!", "error", err)
 	}
 }
 
@@ -135,49 +152,91 @@ func setupLogging(c *cli.Context) error {
 	return nil
 }
 
+type runtimeSettings struct {
+	userSlices     bool
+	slurmJobs      bool
+	enablePressure bool
+	serverAddress  string
+	timeout        time.Duration
+	cGroupRoot     string
+}
+
+func initRuntimeSettings(c *cli.Context) runtimeSettings {
+	if c.Int("timeout") == 0 {
+		slog.Warn("Timeout of 0 can cause empty replies!")
+	}
+
+	settings := runtimeSettings{
+		userSlices:     c.Bool("user_slices"),
+		slurmJobs:      c.Bool("slurm_jobs"),
+		enablePressure: c.Bool("enable_pressure"),
+		serverAddress:  fmt.Sprintf("0.0.0.0:%d", c.Int("port")),
+		timeout:        time.Duration(c.Int("timeout")) * time.Second,
+		cGroupRoot:     "/sys/fs/cgroup",
+	}
+
+	slog.Debug("initRuntimeSettings: settings", "settings", settings)
+	return settings
+}
+
 func run(c *cli.Context) error {
-	listeners, err := activation.Listeners()
+	slog.Info("Starting cgroupv2_exporter", "version", c.App.Version)
+	settings := initRuntimeSettings(c)
+
+	listener, err := getListener(settings)
 	if err != nil {
 		return err
 	}
 
-	var listener net.Listener
-	if len(listeners) == 0 {
-		port := strconv.Itoa(c.Int("port"))
-		listener, err = net.Listen("tcp", ":"+port)
-		if err != nil {
-			return err
-		}
-	} else if len(listeners) > 1 {
-		return fmt.Errorf("too many sockets")
-	} else {
-		listener = listeners[0]
-	}
-
-	shutdownCh := make(chan struct{})
 	server := &http.Server{}
+	wg := new(sync.WaitGroup)
+	shutdownTimer := time.NewTimer(settings.timeout)
 
-	http.Handle("/", mainHandler(shutdownCh))
-	http.Handle(
-		"/metrics",
-		metricHandler(c.Bool("user_slices"), c.Bool("slurm_jobs"), shutdownCh, "/sys/fs/cgroup"),
-	)
+	http.Handle("/", mainHandler(wg, shutdownTimer, settings))
+	http.Handle("/metrics", metricHandler(wg, shutdownTimer, settings))
 
 	go func() {
 		err = server.Serve(listener)
-		if err != nil && !errors.Is(http.ErrServerClosed, err) {
+		if err != nil {
 			panic(fmt.Errorf("server failed: %v", err))
 		}
 	}()
 
-	<-shutdownCh
+	<-shutdownTimer.C
+	wg.Wait()
 
 	return nil
 }
 
+func getListener(settings runtimeSettings) (net.Listener, error) {
+	listeners, err := activation.Listeners()
+	if err != nil {
+		slog.Error("Failed to get listeners", "error", err.Error())
+		return nil, err
+	}
+
+	var listener net.Listener
+	if len(listeners) == 0 {
+		listener, err = net.Listen("tcp", settings.serverAddress)
+		if err != nil {
+			slog.Error("Failed to listen", "error", err.Error())
+			return nil, err
+		}
+	} else if len(listeners) > 1 {
+		slog.Error("Too many sockets")
+		return nil, fmt.Errorf("too many sockets")
+	} else {
+		listener = listeners[0]
+	}
+
+	return listener, nil
+}
+
 // / Provides the handle for the simple HTML site found at localhost:<port>/
-func mainHandler(shutdownCh chan struct{}) http.Handler {
+func mainHandler(wg *sync.WaitGroup, shutdownTimer *time.Timer, settings runtimeSettings) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wg.Add(1)
+		defer wg.Done()
 		html := []byte(`<html>
              <head><title>cgroup Exporter</title></head>
 				 <body>
@@ -191,74 +250,78 @@ func mainHandler(shutdownCh chan struct{}) http.Handler {
 		)
 
 		if _, err := w.Write(html); err != nil {
-			slog.Error(err.Error())
+			slog.Error("mainHandler errored:", "error", err.Error())
 		}
 
-		shutdownCh <- struct{}{}
+		shutdownTimer.Reset(settings.timeout)
 	})
 }
 
 // Handles the metrics HTML exporting at localhost:<port>/<metrics-path>.
 // This needs to be called on each hit of the URL so that the information
 // that is presented is as accurate as possible
-func metricHandler(user bool, slurm bool, shutdownCh chan struct{}, cGroupPath string) http.Handler {
+func metricHandler(wg *sync.WaitGroup, shutdownTimer *time.Timer, settings runtimeSettings) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reg := loadSliceMetrics(user, slurm, cGroupPath)
+		wg.Add(1)
+		defer wg.Done()
+		reg := loadSliceMetrics(settings)
 		promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}).ServeHTTP(w, r)
 
-		shutdownCh <- struct{}{}
+		shutdownTimer.Reset(settings.timeout)
 	})
 }
 
-func loadSliceMetrics(user bool, slurm bool, cGroupPath string) *prometheus.Registry {
-	var wg sync.WaitGroup
-
+func loadSliceMetrics(settings runtimeSettings) *prometheus.Registry {
 	reg := prometheus.NewRegistry()
 	m := metrics.NewMetrics(reg)
 
-	slices := [][]string{
-		{cGroupPath, "system"},
-	}
-	subSlices := [][]string{}
+	results := make(chan cgroup.CGroup)
+	allResults := make(chan []cgroup.CGroup)
+	wg := new(sync.WaitGroup)
 
-	if user {
-		slices = append(slices, []string{cGroupPath + "/user.slice", "user.slice"})
-		subSlices = append(subSlices, []string{cGroupPath + "/user.slice", "user-"})
-	}
-
-	if slurm {
-		subSlices = append(subSlices, []string{cGroupPath + "/system.slice/slurmstepd.scope", "job_"})
-	}
-
-	for _, data := range slices {
-		slice, label := data[0], data[1]
-
-		wg.Add(1)
-		go m.Parse(&wg, slice, label)
-	}
-
-	for _, data := range subSlices {
-		basePath, search := data[0], data[1]
-		grabSubSlices(&wg, basePath, search, m)
-	}
-
-	wg.Wait()
-	return reg
-}
-
-// Scans a provided directory for subdirectories matching the search pattern
-// This allows us to find the job and user scopes
-func grabSubSlices(wg *sync.WaitGroup, basePath string, search string, m *metrics.Metrics) {
-	files, err := os.ReadDir(basePath)
-	if err != nil {
-		slog.Error(err.Error())
-		return
-	}
-
-	for _, file := range files {
-		if file.IsDir() && strings.Contains(file.Name(), search) {
-			wg.Add(1)
-			go m.Parse(wg, basePath+"/"+file.Name(), file.Name())
+	go func() {
+		var cGroups []cgroup.CGroup
+		for result := range results {
+			cGroups = append(cGroups, result)
 		}
+
+		allResults <- cGroups
+	}()
+
+	wg.Add(1)
+	slog.Debug("loadSliceMetrics: reading cgroup", "cgroup", settings.cGroupRoot)
+	go cgroup.ReadCGroup(wg, results, "Root", settings.cGroupRoot, settings.enablePressure)
+
+	if settings.userSlices {
+		wg.Add(2)
+		userPath := settings.cGroupRoot + "/user.slice"
+
+		slog.Debug("loadSliceMetrics: reading user cgroups", "cgroup", userPath)
+		go cgroup.ReadCGroup(wg, results, "user.slice", userPath, settings.enablePressure)
+		go cgroup.ReadCGroupsWithSearch(wg, results, userPath, "user-", settings.enablePressure)
 	}
+
+	if settings.slurmJobs {
+		wg.Add(1)
+		slurmPath := settings.cGroupRoot + "/system.slice/slurmstepd.scope"
+
+		slog.Debug("loadSliceMetrics: reading slurm cgroups", "cgroup", slurmPath)
+		go cgroup.ReadCGroupsWithSearch(wg, results, slurmPath, "job_", settings.enablePressure)
+	}
+
+	slog.Debug("loadSliceMetrics: waiting for cgroups to be read")
+	wg.Wait()
+	close(results)
+	cGroups := <-allResults
+	close(allResults)
+
+	slog.Info("loadSliceMetrics: cgroups read", "cgroups", len(cGroups))
+
+	err := m.SetMetricsFromCGroups(cGroups, settings.slurmJobs)
+	if err != nil {
+		slog.Error(fmt.Errorf("loadSliceMetrics: failed to set metrics from cgroups- %w", err).Error())
+	}
+
+	slog.Info("loadSliceMetrics: metrics set")
+	return reg
 }

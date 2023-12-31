@@ -18,16 +18,18 @@ The following flags are available:
 * `--user_slices`/`-u`: Enable the user slice collector. This will collect metrics about users sessions on the machine.
 * `--slurm_slices`/`-s`: Enable the slurm slice collector. This will collect metrics about slurm jobs running on the
   machine.
+* `--enable_pressure`/`-e`: Enable the pressure collector.
 
 ## Metrics
 The exporter exposes the following metrics:
 - cpu_pressure_average: Average CPU pressure over the last 10, 60, and 300 seconds
 - io_pressure_average: Average IO pressure over the last 10, 60, and 300 seconds
 - memory_pressure_average: Average memory pressure over the last 10, 60, and 300 seconds
-- load_idle: Average idle over previous second
-- load_io_wait: Average iowait over previous second
-- load_user: Average user load over previous second
-- load_system: Average system load over previous second
+- load_idle: Time spent idle
+- load_io_wait: Time spent waiting for IO
+- load_user: Time spent in user space
+- load_system: Time spent in kernel space 
+- load_total: Total time spent running
 - memory_current: Current memory usage in bytes
 - memory_swap_current: Current swap usage in bytes
 
@@ -52,10 +54,3 @@ $ podman pull codecr.jlab.org/cni/containers/rpm-builder:el9
 $ podman run --rm -it -v $(pwd):/shared:z rpm-builder:el9
 ```
 
-## Testing
-To test the exporter, run the following commands:
-```bash
-$ git clone git@code.jlab.org:cni/software/cgroupv2-exporter.git
-$ cd cgroupv2-exporter
-$ go test
-```
